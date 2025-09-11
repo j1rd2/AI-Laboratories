@@ -1,0 +1,196 @@
+<!-- templates/index.html -->
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Chatbot Local con Personalidad</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>💬 Chatbot Local con Personalidad</h1>
+      <p>Conversa con diferentes personalidades de IA, todo en tu computadora</p>
+      <div class="header-actions">
+        <button id="theme-toggle">🌙 Modo oscuro</button>
+      </div>
+    </header>
+
+    <section class="personality-selector">
+      <h3>Elige una personalidad:</h3>
+      <div class="personalities">
+        {% for key, p in personalities.items() %}
+        <button class="personality-btn {% if loop.first %}active{% endif %}" data-personality="{{ key }}">
+          {{ "🧪" if key=="ada" else "" }}
+          {{ "👨‍🏫" if key=="dr_smith" else "" }}
+          {{ "🌙" if key=="luna" else "" }}
+          {{ "🎯" if key=="mentor" else "" }}
+          {{ "🍳" if key=="chef" else "" }}
+          {{ p.name }}<br>
+          <small>{{ key }}</small>
+        </button>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="metrics">
+      <div class="metric"><span id="m-total">0</span><small>Total mensajes</small></div>
+      <div class="metric"><span id="m-tokens">0</span><small>Tokens aprox.</small></div>
+      <div class="metric wide">
+        <small>Uso por personalidad:</small>
+        <ul id="m-personality"></ul>
+      </div>
+      <div class="metric">
+        <button id="exp-txt">⬇️ Exportar .txt</button>
+        <button id="exp-json">⬇️ Exportar .json</button>
+      </div>
+    </section>
+
+    <section class="chat-container">
+      <div id="chat-messages" class="chat-messages">
+        <div class="message bot">
+          <strong>Ada:</strong> ¡Hola! Soy Ada, tu asistente de laboratorio. ¿En qué puedo ayudarte hoy? 🧪
+        </div>
+      </div>
+
+      <div class="input-container">
+        <input type="text" id="message-input" placeholder="Escribe tu mensaje aquí..." autofocus>
+        <button id="send-btn">Enviar</button>
+        <button id="clear-btn" title="Limpiar conversación">🗑️</button>
+      </div>
+    </section>
+
+    <footer>
+      <p>💡 <strong>Tip:</strong> Cada personalidad tiene su propio estilo. ¡Experimenta con todas!</p>
+    </footer>
+  </div>
+
+  <script>
+    let currentPersonality = document.querySelector('.personality-btn.active')?.dataset.personality || 'ada';
+
+    // --------- Tema (modo oscuro/claro) ----------
+    const root = document.documentElement;
+    const themeToggle = document.getElementById('theme-toggle');
+    const saved = localStorage.getItem('theme') || 'light';
+    document.documentElement.setAttribute('data-theme', saved);
+    themeToggle.textContent = saved === 'dark' ? '☀️ Modo claro' : '🌙 Modo oscuro';
+
+    themeToggle.addEventListener('click', () => {
+      const now = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', now);
+      localStorage.setItem('theme', now);
+      themeToggle.textContent = now === 'dark' ? '☀️ Modo claro' : '🌙 Modo oscuro';
+    });
+
+    // --------- Selector de personalidad ----------
+    document.querySelectorAll('.personality-btn').forEach(btn => {
+      btn.addEventListener('click', function() {
+        document.querySelectorAll('.personality-btn').forEach(b => b.classList.remove('active'));
+        this.classList.add('active');
+        currentPersonality = this.dataset.personality;
+        addMessage('sistema', `Has cambiado a ${this.innerText.split('\\n')[0]}`, 'system');
+      });
+    });
+
+    // --------- Utilidades UI ----------
+    function addMessage(sender, message, type = 'user') {
+      const messagesDiv = document.getElementById('chat-messages');
+      const messageDiv = document.createElement('div');
+      messageDiv.className = `message ${type}`;
+      if (type === 'user') {
+        messageDiv.innerHTML = `<strong>Tú:</strong> ${message}`;
+      } else if (type === 'bot') {
+        messageDiv.innerHTML = `<strong>${sender}:</strong> ${message}`;
+      } else {
+        messageDiv.innerHTML = `<em>${message}</em>`;
+      }
+      messagesDiv.appendChild(messageDiv);
+      messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+
+    async function refreshStats() {
+      try {
+        const res = await fetch('/stats');
+        if (!res.ok) return;
+        const s = await res.json();
+        document.getElementById('m-total').textContent = s.total_messages;
+        document.getElementById('m-tokens').textContent = s.total_tokens_approx;
+
+        const list = document.getElementById('m-personality');
+        list.innerHTML = '';
+        Object.entries(s.per_personality || {}).forEach(([k,v]) => {
+          const li = document.createElement('li');
+          li.textContent = `${k}: ${v}`;
+          list.appendChild(li);
+        });
+      } catch (e) { /* noop */ }
+    }
+
+    // --------- Enviar mensaje ----------
+    async function sendMessage() {
+      const input = document.getElementById('message-input');
+      const message = input.value.trim();
+      if (!message) return;
+
+      addMessage('Tú', message, 'user');
+      input.value = '';
+
+      // indicador
+      addMessage('', '...', 'bot');
+
+      try {
+        const response = await fetch('/chat', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ message, personality: currentPersonality })
+        });
+
+        // quitar "..."
+        const messages = document.getElementById('chat-messages');
+        messages.removeChild(messages.lastChild);
+
+        if (response.ok) {
+          const data = await response.json();
+          addMessage(data.personality_name, data.response, 'bot');
+          refreshStats();
+        } else {
+          addMessage('Error', 'No se pudo obtener respuesta', 'system');
+        }
+      } catch (error) {
+        const messages = document.getElementById('chat-messages');
+        if (messages.lastChild && messages.lastChild.textContent === '...') {
+          messages.removeChild(messages.lastChild);
+        }
+        addMessage('Error', 'Error de conexión: ' + error.message, 'system');
+      }
+    }
+
+    document.getElementById('send-btn').addEventListener('click', sendMessage);
+    document.getElementById('message-input').addEventListener('keypress', e => {
+      if (e.key === 'Enter') sendMessage();
+    });
+
+    // Clean conversation
+    document.getElementById('clear-btn').addEventListener('click', async () => {
+      if (confirm('¿Seguro que quieres limpiar la conversación?')) {
+        await fetch('/clear', { method: 'POST' });
+        document.getElementById('chat-messages').innerHTML =
+          '<div class="message bot"><strong>Ada:</strong> ¡Conversación reiniciada! ¿En qué puedo ayudarte?</div>';
+        refreshStats();
+      }
+    });
+
+    // Export
+    document.getElementById('exp-txt').addEventListener('click', () => {
+      window.location.href = '/export?format=txt';
+    });
+    document.getElementById('exp-json').addEventListener('click', () => {
+      window.location.href = '/export?format=json';
+    });
+
+    // primera carga
+    refreshStats();
+  </script>
+</body>
+</html>
